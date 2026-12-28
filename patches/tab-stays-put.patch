@@ -1,0 +1,150 @@
+From 88ccae0f6c7706d9f06d1be36850e07718c0992d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 18:43:52 +0000
+Subject: [PATCH] Menu-Kit: a side tab stays put once its window has been up a
+ second
+
+It re-stacked every half second for as long as its window was up, so a small frame coming and going beside the window moved it down and back. It now steps under other tabs only for its first second on a window, counts only frames that take the mouse, and goes back to the top rather than below the window.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Cu4C8AcMfEyYvGMBQhtn17
+---
+ addon-kits/Menu-Kit/Features/Menu-Kit.lua | 22 ++++++++++++--
+ scripts/test-menu-kit.lua                 | 37 ++++++++++++++++++++++-
+ 2 files changed, 55 insertions(+), 4 deletions(-)
+
+diff --git a/addon-kits/Menu-Kit/Features/Menu-Kit.lua b/addon-kits/Menu-Kit/Features/Menu-Kit.lua
+index e585ceb..5416132 100644
+--- a/addon-kits/Menu-Kit/Features/Menu-Kit.lua
++++ b/addon-kits/Menu-Kit/Features/Menu-Kit.lua
+@@ -2451,7 +2451,9 @@ end
+     protected for good, and anything written to the panel taints it. While
+     shown it asks host again every SIDE_TAB_RECHECK seconds, since a mail
+     add-on can put its window up late or swap it for Blizzard's, and another
+-    add-on's tab can arrive, without an event saying so.
++    add-on's tab can arrive, without an event saying so. It steps under other
++    tabs only for its first SIDE_TAB_SETTLE seconds on a window, then keeps its
++    place, so a frame that comes and goes beside the window can't make it jump.
+ ]]
+ Kit.SIDE_TAB_SIZE = 40 -- The maintainer's numbers (Style Guide → WINDOWS → Side Tabs)
+ Kit.SIDE_TAB_TOP = 48
+@@ -2463,6 +2465,7 @@ local SIDE_TAB_REST_DIM = 0.55 -- The border at rest: the title gold, dimmed, so
+ local SIDE_TAB_COUNT_INSET = 2
+ local SIDE_TAB_GAP = SPACE.LINE -- Between a tab and the one above it
+ local SIDE_TAB_RECHECK = 0.5
++local SIDE_TAB_SETTLE = 1 -- Seconds after it shows or changes window that a tab still steps under others
+ local SIDE_TAB_EDGE_SLOP = 2 -- In screen pixels: a frame this far inside the host's right edge still hangs off it
+ local SIDE_TAB_MAX = 64 -- Wider or taller than this, a frame beside the host is a window, not a tab
+ local SIDE_TAB_NUDGE = 0.5
+@@ -2507,6 +2510,7 @@ local function ScreenBox(frame)
+ end
+ 
+ -- Shown tab-sized frames in the column off host's right edge, flush or floating, whichever add-on made them.
++-- Only ones that take the mouse: a tab is clicked, and a buff icon or cursor ring passing by isn't one.
+ local function TabsInColumn(frame, host, edge, scale)
+ 	local found = {}
+ 	local columnRight = edge + Kit.SIDE_TAB_SIZE * frame:GetEffectiveScale()
+@@ -2524,6 +2528,7 @@ local function TabsInColumn(frame, host, edge, scale)
+ 					and left < columnRight
+ 					and width <= SIDE_TAB_MAX * scale
+ 					and height <= SIDE_TAB_MAX * scale
++					and child:IsMouseEnabled()
+ 				then
+ 					found[#found + 1] = { top = top, bottom = top - height }
+ 				end
+@@ -2534,8 +2539,9 @@ local function TabsInColumn(frame, host, edge, scale)
+ end
+ 
+ -- Down from host's top: SIDE_TAB_TOP, or just under the last tab already in the way.
++-- SIDE_TAB_TOP again when that would put it below the host.
+ local function StackTop(frame, host)
+-	local hostLeft, hostTop, hostWidth = ScreenBox(host)
++	local hostLeft, hostTop, hostWidth, hostHeight = ScreenBox(host)
+ 	if not hostLeft then
+ 		return Kit.SIDE_TAB_TOP
+ 	end
+@@ -2554,6 +2560,9 @@ local function StackTop(frame, host)
+ 			end
+ 		end
+ 	end
++	if top - height < hostTop - hostHeight then
++		return Kit.SIDE_TAB_TOP
++	end
+ 	return (hostTop - top) / scale
+ end
+ 
+@@ -2670,7 +2679,14 @@ function SideTab:Sync()
+ 		return
+ 	end
+ 	local appearing = not frame:IsShown()
+-	local top = StackTop(frame, host)
++	local now = GetTime()
++	if appearing or self.anchoredTo ~= host then
++		self.settledAt = now + SIDE_TAB_SETTLE
++	end
++	local top = self.anchoredTop
++	if self.anchoredTo ~= host or now <= self.settledAt then
++		top = StackTop(frame, host)
++	end
+ 	if self.anchoredTo ~= host or self.anchoredTop ~= top then
+ 		frame:ClearAllPoints()
+ 		frame:SetPoint("TOPLEFT", host, "TOPRIGHT", 0, -top)
+diff --git a/scripts/test-menu-kit.lua b/scripts/test-menu-kit.lua
+index ace96c5..51640b7 100644
+--- a/scripts/test-menu-kit.lua
++++ b/scripts/test-menu-kit.lua
+@@ -198,8 +198,9 @@ function Frame:CreateFontString()
+ end
+ 
+ local named, frames = {}, {}
+-function CreateFrame(_, name, parent)
++function CreateFrame(kind, name, parent)
+ 	local frame = setmetatable({ shown = true, scripts = {}, points = {}, name = name, parent = parent }, Frame)
++	frame.mouse = kind == "Button" or kind == "CheckButton" -- As the game makes them
+ 	if name then
+ 		named[name] = frame
+ 	end
+@@ -1317,6 +1318,40 @@ issecretvalue = nil
+ foreign:Hide()
+ upper:Sync()
+ check(upper.frame.points[1][5] == -48, "and when it goes, the tab moves back up")
++foreign:Show()
++foreign:EnableMouse(false)
++upper:Sync()
++check(upper.frame.points[1][5] == -48, "a frame that takes no mouse, a buff icon say, isn't a tab to step under")
++foreign:EnableMouse(true)
++foreign:Hide()
++now = now + 5
++foreign:Show()
++upper:Sync()
++check(upper.frame.points[1][5] == -48, "a second after it shows the tab stays put, whatever comes by")
++hostShown = false
++upper:Sync()
++hostShown = true
++upper:Sync()
++check(upper.frame.points[1][5] == -(48 + 32 + 4), "and looks again the next time its window opens")
++foreign:Hide()
++local column = {}
++for i = 1, 12 do
++	local top = 892 - (i - 1) * 40
++	column[i] = CreateFrame("Button", "ColumnTab" .. i, UIParent)
++	column[i].width, column[i].height = 32, 40
++	column[i].box = { 502, 534, top, top - 40 }
++end
++hostShown = false
++upper:Sync()
++hostShown = true
++upper:Sync()
++check(
++	upper.frame.points[1][5] == -48,
++	"a column full to the window's bottom leaves it at the top, not below the window"
++)
++for _, tab in ipairs(column) do
++	tab:Hide()
++end
+ lower:SetCount(15)
+ check(lower.count:IsShown() and lower.count.text == 15, "a count shows at the icon's corner")
+ lower:SetCount(0)
+-- 
+2.43.0
+

@@ -1,0 +1,53 @@
+From a2c22874812d33eaa716f2ca6cfe4eaff0ab4c0b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 18:43:52 +0000
+Subject: [PATCH] Menu-Kit: a side tab sits above its window, so a wider window
+ can't cover it
+
+GW2 UI's Send Mail pane reaches 46 past MailFrame's right edge, over the tab, which then couldn't be clicked. The tab is now in the HIGH strata.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Cu4C8AcMfEyYvGMBQhtn17
+---
+ addon-kits/Menu-Kit/Features/Menu-Kit.lua | 2 ++
+ scripts/test-menu-kit.lua                 | 4 ++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/addon-kits/Menu-Kit/Features/Menu-Kit.lua b/addon-kits/Menu-Kit/Features/Menu-Kit.lua
+index e585ceb..96c224a 100644
+--- a/addon-kits/Menu-Kit/Features/Menu-Kit.lua
++++ b/addon-kits/Menu-Kit/Features/Menu-Kit.lua
+@@ -2568,6 +2568,8 @@ function Kit.CreateSideTab(spec)
+ 	sideTabs.ranks[frame] = sideTabs.seq
+ 
+ 	frame:SetSize(Kit.SIDE_TAB_SIZE, Kit.SIDE_TAB_SIZE)
++	-- Above its window: a UI that widens the mail window (GW2 UI's Send Mail pane) covers the tab and takes its clicks.
++	frame:SetFrameStrata("HIGH")
+ 	if frame.SetBackdrop then
+ 		frame:SetBackdrop({
+ 			bgFile = "Interface\\Buttons\\WHITE8X8",
+diff --git a/scripts/test-menu-kit.lua b/scripts/test-menu-kit.lua
+index ace96c5..69a28f3 100644
+--- a/scripts/test-menu-kit.lua
++++ b/scripts/test-menu-kit.lua
+@@ -83,6 +83,9 @@ end
+ function Frame:GetFrameLevel()
+ 	return self.level or 0
+ end
++function Frame:SetFrameStrata(strata)
++	self.strata = strata
++end
+ function Frame:EnableMouse(on)
+ 	self.mouse = on and true or false
+ end
+@@ -1273,6 +1276,7 @@ local lower = Kit.CreateSideTab({
+ })
+ check(lower.frame.width == 40 and lower.icon.width == 32, "a side tab is a 40 square round a 32 icon")
+ check(lower.frame.parent == UIParent, "parented to UIParent, never to its window")
++check(lower.frame.strata == "HIGH", "above its window, so a UI that widens the window can't cover it")
+ check(not lower.frame:IsShown(), "hidden until synced")
+ upper:Sync()
+ local p = upper.frame.points[1]
+-- 
+2.43.0
+
